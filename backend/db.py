@@ -36,3 +36,8 @@ def actualizar(conn, tabla, datos, pk, valor):
     cur = conn.execute(f"UPDATE {tabla} SET {sets} WHERE {pk} = %s",
                        [*datos.values(), valor])
     return cur.rowcount
+
+
+def fijar_usuario(conn, username):
+    """Anota quién actúa en esta transacción: las funciones fn_aud_* lo leen (ver database/mejoras.sql)."""
+    conn.execute("SELECT set_config('app.usuario', %s, true)", (username or "",))

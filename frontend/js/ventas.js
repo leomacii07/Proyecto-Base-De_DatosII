@@ -1,5 +1,5 @@
 // Punto de venta, cobro, comprobante, historial y pedidos.
-import { S, api, h, dinero, fechaHora, chip, boton, encabezado, conBuscador, campo, dialogo, confirmar, intentar, avisar, redondear } from "./ui.js";
+import { S, api, h, dinero, cantidad, fechaHora, chip, boton, encabezado, conBuscador, campo, dialogo, confirmar, intentar, avisar, redondear } from "./ui.js";
 
 const carrito = new Map(); // prod_id -> cantidad (se conserva al cambiar de pantalla)
 let categoria = null;
@@ -37,6 +37,24 @@ export function cobrar(total, metodos, enviar) {
   }, { textoGuardar: "Registrar venta" });
 }
 
+// La base tiene miles de clientes: se busca por texto en vez de cargarlos todos.
+function selectorCliente() {
+  const sel = h("select", null, h("option", { value: "" }, "Mostrador (sin cliente)"));
+  const q = h("input", { type: "search", placeholder: "Buscar cliente…", "aria-label": "Buscar cliente" });
+  let espera;
+  q.addEventListener("input", () => {
+    clearTimeout(espera);
+    espera = setTimeout(async () => {
+      const texto = q.value.trim();
+      const r = texto.length >= 2 ? await api("clientes-buscar?q=" + encodeURIComponent(texto)).catch(() => []) : [];
+      sel.replaceChildren(h("option", { value: "" }, "Mostrador (sin cliente)"),
+        r.map((c) => h("option", { value: c.clie_id }, c.clie_nombre + (c.clie_telefono ? " · " + c.clie_telefono : ""))));
+      if (r.length) sel.value = r[0].clie_id;
+    }, 250);
+  });
+  return { sel, nodo: h("div", { class: "filas" }, q, sel) };
+}
+
 export async function comprobante(id) {
   const v = await api("ventas/" + id);
   dialogo(`${S.negocio} — Venta #${v.vent_id}`, h("div", { class: "ticket filas" },
@@ -45,18 +63,25 @@ export async function comprobante(id) {
     h("table", null, h("tbody", null, v.detalles.map((d) => h("tr", null,
       h("td", null, `${d.dven_cantidad} × ${d.prod_nombre}`), h("td", { class: "num" }, dinero(d.dven_precio_unitario)), h("td", { class: "num" }, dinero(d.dven_subtotal)))))),
     h("div", { class: "total" }, h("span", null, "Total"), h("span", null, dinero(v.vent_total_venta))),
-    h("div", null, v.pagos.map((p) => h("div", null, `${p.meto_nombre}: ${dinero(p.pago_monto)}${p.pago_referencia ? " (ref. " + p.pago_referencia + ")" : ""}`)))),
+    h("div", null, v.pagos.map((p) => h("div", null, `${p.meto_nombre}: ${dinero(p.pago_monto)}${p.pago_referencia ? " (ref. " + p.pago_referencia + ")" : ""}`))),
+    S.admin && v.control ? h("details", { class: "traza" }, h("summary", null, "Qué hizo la base de datos"),
+      h("div", null, `fn_valor_total_venta_productos: ${dinero(v.control.valor_productos)}`),
+      h("div", null, `fn_total_pagos_venta: ${dinero(v.control.pagado)}`),
+      h("div", null, `Registros en las tablas aud_*: ${v.control.registros_auditoria}`),
+      v.movimientos.length ? h("div", null, "Movimientos de inventario creados por triggers:") : null,
+      v.movimientos.map((m) => h("div", { class: "suave" }, `${m.minv_tipo_movimiento} ${cantidad(m.minv_cantidad)} ${m.insu_unidad_medida} de ${m.insu_nombre}`))) : null),
   null, { extra: [boton("Imprimir", () => window.print())] });
 }
 
 export async function vender(cont, recargar) {
-  const [productos, categorias, clientes, metodos, actual] = await Promise.all(
-    [api("productos"), api("categorias"), api("clientes"), api("metodos-pago"), api("caja/actual")]);
+  const [productos, categorias, metodos, actual] = await Promise.all(
+    [api("productos"), api("categorias"), api("metodos-pago"), api("caja/actual")]);
   const activos = productos.filter((p) => p.prod_estado === S.E.ACTIVO);
   const porId = new Map(activos.map((p) => [p.prod_id, p]));
   for (const id of carrito.keys()) if (!porId.has(id)) carrito.delete(id);
 
-  const cliente = h("select", null, h("option", { value: "" }, "Mostrador (sin cliente)"), clientes.map((c) => h("option", { value: c.clie_id }, c.clie_nombre)));
+  const selector = selectorCliente();
+  const cliente = selector.sel;
   const rejilla = h("div", { class: "productos" });
   const filtros = h("div", { class: "filtros" });
   const lista = h("div", { class: "filas" });
@@ -109,7 +134,7 @@ export async function vender(cont, recargar) {
   cont.append(encabezado("Vender", actual.caja ? h("span", { class: "chip ok" }, `Caja #${actual.caja.caja_id} abierta`)
       : h("a", { href: "#caja", class: "chip mal" }, "Caja cerrada: ábrela para cobrar")),
     h("div", { class: "pos" }, h("section", null, filtros, rejilla),
-      h("aside", { class: "tarjeta pedido" }, h("label", { class: "campo" }, "Cliente", cliente), lista, total, bCobrar,
+      h("aside", { class: "tarjeta pedido" }, h("div", { class: "campo" }, "Cliente", selector.nodo), lista, total, bCobrar,
         S.modulos.includes("pedidos") ? bPedido : null)));
 }
 
@@ -142,7 +167,6 @@ export async function pedidos(cont, recargar) {
     { t: "Estado", v: (p) => chip(p.ppen_estado) },
     { t: "", v: (p) => !abierto(p) ? "" : h("div", { class: "acciones" },
       p.ppen_estado === E.PED_PENDIENTE ? boton("Preparar", () => mover(p, E.PED_PREPARACION), "chico") : null,
-      p.ppen_estado === E.PED_PREPARACION ? boton("Marcar listo", () => mover(p, E.PED_LISTO), "chico") : null,
       boton("Cobrar", () => cobrar(p.ppen_total_estimado, metodos, async (pagos) => {
         const r = await api("ventas", { ppen_id: p.ppen_id, pagos });
         avisar("Pedido entregado y cobrado.");

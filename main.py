@@ -13,6 +13,7 @@ from pathlib import Path
 
 try:
     from backend import config, db, estados
+    from backend.modulos import basedatos
     from backend.servidor import crear_servidor
 except ImportError as e:
     sys.exit(f"Falta una dependencia ({e}). Ejecuta: python -m pip install -r requirements.txt")
@@ -41,7 +42,10 @@ def main():
     try:
         with db.transaccion() as conn:
             conn.execute("SELECT 1 FROM usuario LIMIT 1")
-            estados.adaptar(conn)
+            estados.verificar(conn)
+            if not basedatos.mejoras_instaladas(conn):
+                basedatos.instalar_mejoras(conn)
+                print("Se instalaron los procedimientos y la auditoría con usuario (database/mejoras.sql).")
     except Exception as e:
         print(f"AVISO: no pude leer la base de datos: {e}\nRevisa config.ini.")
 

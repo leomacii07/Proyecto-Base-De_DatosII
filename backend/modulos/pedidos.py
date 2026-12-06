@@ -1,11 +1,10 @@
 """Pedidos pendientes. Se convierten en venta al cobrarlos (ver ventas.py)."""
 from datetime import datetime
-from decimal import Decimal
 
 from .. import db
 from ..estados import ESTADOS
 from ..rutas import ruta
-from ..validacion import ErrorApp, dinero, entero, fecha_hora, lineas, texto
+from ..validacion import ErrorApp, entero, fecha_hora, lineas, texto
 from .ventas import productos_con_precio
 
 
@@ -35,20 +34,20 @@ def crear(ctx):
         "ppen_clie_id": entero(d.get("clie_id"), "Cliente"),
         "ppen_usua_id": ctx.usuario["id"], "ppen_fecha_pedido": datetime.now(),
         "ppen_fecha_estimada": fecha_hora(d.get("fecha_estimada"), "Fecha de entrega"),
-        "ppen_total_estimado": dinero(sum((p * c for _, c, p in items), Decimal(0))),
+        "ppen_total_estimado": 0,  # lo calcula el trigger tg_dppe_total al insertar las líneas
         "ppen_estado": ESTADOS["PED_PENDIENTE"],
         "ppen_observaciones": texto(d, "observaciones", "Observaciones", 255)}, "ppen_id")
     for prod_id, cantidad, precio in items:
         db.insertar(ctx.conn, "detalle_pedido_pendiente", {
             "dppe_ppen_id": nuevo, "dppe_prod_id": prod_id, "dppe_cantidad": cantidad,
-            "dppe_precio_unitario": precio, "dppe_subtotal": dinero(precio * cantidad)}, "dppe_id")
+            "dppe_precio_unitario": precio}, "dppe_id")
     return {"id": nuevo}
 
 
 @ruta("POST", "/api/pedidos/{id}/estado", modulo="pedidos")
 def cambiar_estado(ctx, id):
     nuevo = ctx.datos.get("estado")
-    permitidos = [ESTADOS[k] for k in ("PED_PENDIENTE", "PED_PREPARACION", "PED_LISTO", "PED_CANCELADO")]
+    permitidos = [ESTADOS[k] for k in ("PED_PENDIENTE", "PED_PREPARACION", "PED_CANCELADO")]
     if nuevo not in permitidos:
         raise ErrorApp("Estado no válido. Para entregar un pedido, cóbralo.")
     p = db.uno(ctx.conn, "SELECT ppen_estado FROM pedido_pendiente WHERE ppen_id=%s FOR UPDATE", (id,))

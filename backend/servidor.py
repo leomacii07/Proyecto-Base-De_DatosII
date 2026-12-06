@@ -12,8 +12,8 @@ import psycopg
 
 from . import config, db, permisos, seguridad
 from .estados import ESTADOS
-from .modulos import (caja, catalogos, compras, inventario, pedidos, productos,  # noqa: F401
-                      reportes, sesion, usuarios, ventas)
+from .modulos import (basedatos, caja, catalogos, compras, inventario, pedidos,  # noqa: F401
+                      productos, reportes, sesion, usuarios, ventas)
 from .rutas import RUTAS
 from .validacion import ErrorApp
 
@@ -36,6 +36,14 @@ def error_de_bd(e):
     if isinstance(e, psycopg.errors.ForeignKeyViolation):
         return 409, ("El registro está relacionado con otra información y no se puede eliminar. "
                      "Si tiene estado, márcalo como inactivo.")
+    if isinstance(e, psycopg.errors.RaiseException):
+        # Mensajes escritos por nuestros triggers y procedimientos (RAISE EXCEPTION).
+        return 409, getattr(e.diag, "message_primary", None) or str(e)
+    if isinstance(e, psycopg.errors.CheckViolation):
+        return 400, (f"Un dato no cumple la restricción «{e.diag.constraint_name}» de la tabla "
+                     f"{e.diag.table_name}.")
+    if isinstance(e, psycopg.errors.NotNullViolation):
+        return 400, f"Falta un dato obligatorio: {e.diag.column_name}."
     if isinstance(e, psycopg.OperationalError):
         return 503, "No hay conexión con PostgreSQL. Revisa config.ini y que el servicio esté activo."
     detalle = getattr(e.diag, "message_primary", None) or str(e)
@@ -111,6 +119,7 @@ class Manejador(BaseHTTPRequestHandler):
                 if not u or u["estado"] != ESTADOS["ACTIVO"]:
                     raise ErrorApp("Tu sesión terminó. Inicia sesión de nuevo.", 401)
                 ctx.usuario = u
+                db.fijar_usuario(conn, u["username"])  # las tablas aud_* guardan este nombre
                 if modulos and not set(modulos) & set(permisos.modulos_de(u["rol"])):
                     raise ErrorApp("Tu rol no tiene permiso para esta acción.", 403)
                 if admin and not permisos.es_admin(u):

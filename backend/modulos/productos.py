@@ -7,23 +7,28 @@ from ..validacion import ErrorApp, entero, numero, texto
 
 @ruta("GET", "/api/productos", modulo=("productos", "vender", "pedidos"))
 def listar(ctx):
-    productos = db.todos(ctx.conn, """
+    conn = ctx.conn
+    productos = db.todos(conn, """
         SELECT p.*, c.cate_nombre FROM producto p
         LEFT JOIN categoria_producto c ON c.cate_id = p.prod_cate_id
         ORDER BY p.prod_nombre""")
-    recetas = db.todos(ctx.conn, """
+    recetas = db.todos(conn, """
         SELECT r.pins_prod_id, r.pins_insu_id, r.pins_cantidad_requerida,
                i.insu_nombre, i.insu_unidad_medida, i.insu_costo_unitario, i.insu_stock_actual
         FROM producto_insumo r JOIN insumo i ON i.insu_id = r.pins_insu_id
         ORDER BY i.insu_nombre""")
+    # Las vistas v_producto_costo y v_producto_disponibilidad calculan costo, margen y unidades
+    # que alcanzan con el stock actual.
+    costos = {r["prod_id"]: r for r in db.todos(conn, "SELECT * FROM v_producto_costo")}
+    disponibles = {r["prod_id"]: r["unidades_disponibles"]
+                   for r in db.todos(conn, "SELECT * FROM v_producto_disponibilidad")}
     for p in productos:
         receta = [r for r in recetas if r["pins_prod_id"] == p["prod_id"]]
         p["receta"] = receta
-        p["costo"] = round(sum(r["pins_cantidad_requerida"] * r["insu_costo_unitario"]
-                               for r in receta), 2)
-        # Unidades que se pueden preparar con el stock actual (None = sin receta).
-        p["disponibles"] = min((int(r["insu_stock_actual"] // r["pins_cantidad_requerida"])
-                                for r in receta), default=None)
+        p["costo"] = costos[p["prod_id"]]["costo_receta"]
+        p["margen"] = costos[p["prod_id"]]["margen"]
+        # None = producto sin receta (no se controla el inventario).
+        p["disponibles"] = disponibles[p["prod_id"]] if receta else None
     return productos
 
 

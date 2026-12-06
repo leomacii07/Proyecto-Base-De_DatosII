@@ -80,3 +80,15 @@ def _registrar(nombre, cat):
 
 for _nombre, _cat in CATALOGOS.items():
     _registrar(_nombre, _cat)
+
+
+@ruta("GET", "/api/clientes-buscar", modulo=("vender", "pedidos", "clientes"))
+def buscar_clientes(ctx):
+    """Búsqueda por nombre, teléfono o correo para el punto de venta (la base tiene miles)."""
+    q = (ctx.consulta.get("q") or "").strip()
+    if len(q) < 2:
+        return []
+    return db.todos(ctx.conn, """
+        SELECT clie_id, clie_nombre, clie_telefono FROM cliente
+        WHERE clie_nombre ILIKE %s OR clie_telefono ILIKE %s OR clie_email ILIKE %s
+        ORDER BY clie_nombre LIMIT 25""", ((f"%{q}%",) * 3))

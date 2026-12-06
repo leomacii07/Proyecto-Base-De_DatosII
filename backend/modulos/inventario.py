@@ -1,4 +1,4 @@
-"""Insumos y movimientos. El stock SOLO cambia a través de mover()."""
+"""Insumos y movimientos. El stock lo actualiza el trigger tg_minv_actualiza_stock de la base."""
 from datetime import datetime
 from decimal import Decimal
 
@@ -8,19 +8,17 @@ from ..rutas import ruta
 from ..validacion import ErrorApp, entero, numero, texto
 
 
+TIPOS_MANUALES = ("MOV_ENTRADA", "MOV_SALIDA", "MOV_AJUSTE_MAS", "MOV_AJUSTE_MENOS", "MOV_MERMA")
+
+
 def mover(conn, insu_id, usua_id, tipo, cantidad, motivo, dcom_id=None, dven_id=None):
-    """Actualiza el stock y deja el registro en movimiento_inventario."""
-    signo = 1 if tipo == ESTADOS["MOV_ENTRADA"] else -1
-    insumo = db.uno(conn, """SELECT insu_nombre, insu_stock_actual, insu_unidad_medida
-                             FROM insumo WHERE insu_id = %s FOR UPDATE""", (insu_id,))
-    if not insumo:
+    """Registra el movimiento en movimiento_inventario.
+
+    El stock NO se toca aquí: lo actualiza el trigger tg_minv_actualiza_stock (suma en Entrada y
+    Ajuste+, resta en el resto y rechaza el movimiento si el stock no alcanza).
+    """
+    if not db.uno(conn, "SELECT 1 AS x FROM insumo WHERE insu_id = %s", (insu_id,)):
         raise ErrorApp("El insumo no existe.", 404)
-    nuevo = insumo["insu_stock_actual"] + signo * cantidad
-    if nuevo < 0:
-        raise ErrorApp(
-            f"Stock insuficiente de «{insumo['insu_nombre']}»: hay "
-            f"{insumo['insu_stock_actual']} {insumo['insu_unidad_medida']} y se necesitan {cantidad}.")
-    db.actualizar(conn, "insumo", {"insu_stock_actual": nuevo}, "insu_id", insu_id)
     db.insertar(conn, "movimiento_inventario", {
         "minv_insu_id": insu_id, "minv_usua_id": usua_id, "minv_tipo_movimiento": tipo,
         "minv_cantidad": cantidad, "minv_motivo": motivo[:255],
@@ -84,7 +82,7 @@ def movimientos(ctx):
 @ruta("POST", "/api/movimientos", modulo="inventario")
 def ajustar(ctx):
     d = ctx.datos
-    if d.get("tipo") not in (ESTADOS["MOV_ENTRADA"], ESTADOS["MOV_SALIDA"]):
+    if d.get("tipo") not in [ESTADOS[k] for k in TIPOS_MANUALES]:
         raise ErrorApp("Tipo de movimiento no válido.")
     mover(ctx.conn, entero(d.get("insu_id"), "Insumo"), ctx.usuario["id"], d["tipo"],
           numero(d.get("cantidad"), "Cantidad", 3, positivo=True),

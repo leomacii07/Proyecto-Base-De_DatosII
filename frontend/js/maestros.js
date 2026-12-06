@@ -82,6 +82,7 @@ export async function productos(cont, recargar) {
     col("Producto", "prod_nombre"), col("Categoría", "cate_nombre"),
     { t: "Precio", num: true, v: (p) => dinero(p.prod_precio_venta) },
     { t: "Costo según receta", num: true, v: (p) => p.receta.length ? dinero(p.costo) : "Sin receta" },
+    { t: "Margen", num: true, v: (p) => p.receta.length ? dinero(p.margen) : "—" },
     { t: "Alcanza para", num: true, v: (p) => p.disponibles },
     { t: "Estado", v: (p) => chip(p.prod_estado) },
     { t: "", v: (p) => h("div", { class: "acciones" }, boton("Editar", () => editar(p), "chico"),
@@ -97,7 +98,7 @@ export async function inventario(cont, recargar) {
   const ajustar = () => dialogo("Registrar movimiento", [
     campo({ n: "insu_id", t: "Insumo", req: true, opciones: insumos.map((i) => [i.insu_id, `${i.insu_nombre} — hay ${cantidad(i.insu_stock_actual)} ${i.insu_unidad_medida}`]) }),
     h("div", { class: "dos" },
-      campo({ n: "tipo", t: "Tipo", req: true, opciones: [[S.E.MOV_ENTRADA, "Entrada"], [S.E.MOV_SALIDA, "Salida (merma, daño, consumo)"]] }),
+      campo({ n: "tipo", t: "Tipo", req: true, opciones: [[S.E.MOV_ENTRADA, "Entrada"], [S.E.MOV_SALIDA, "Salida"], [S.E.MOV_AJUSTE_MAS, "Ajuste + (corrige hacia arriba)"], [S.E.MOV_AJUSTE_MENOS, "Ajuste − (corrige hacia abajo)"], [S.E.MOV_MERMA, "Merma (daño, vencimiento)"]] }),
       campo({ n: "cantidad", t: "Cantidad", req: true, tipo: "number", paso: "0.001", min: 0 })),
     campo({ n: "motivo", t: "Motivo", req: true, max: 255 }),
   ], async (d) => { await api("movimientos", d); avisar("Movimiento registrado."); recargar(); });

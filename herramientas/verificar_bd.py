@@ -8,8 +8,8 @@ from backend import config, db  # noqa: E402
 
 esquema = (config.RAIZ / "database" / "schema.sql").read_text(encoding="utf-8")
 esperado = {}
-for tabla, cuerpo in re.findall(r"CREATE TABLE (\w+) \((.*?)\n\);", esquema, re.S):
-    esperado[tabla] = re.findall(r"^\s+([a-z]{4}_\w+)\s", cuerpo, re.M)
+for tabla, cuerpo in re.findall(r"CREATE TABLE (?:public\.)?(\w+) \((.*?)\n\);", esquema, re.S):
+    esperado[tabla] = re.findall(r"^\s{4}(?!CONSTRAINT)([a-z0-9_]+)\s", cuerpo, re.M)
 
 problemas = 0
 with db.transaccion() as conn:
@@ -37,13 +37,17 @@ with db.transaccion() as conn:
                                AND connamespace = current_schema()::regnamespace ORDER BY 1"""):
         print(f"{f['t']}: {f['d']}")
 
-    print("\n--- Triggers (si alguno cambia stock o totales, se haría DOS veces) ---")
+    print("\n--- Triggers (la aplicación se apoya en ellos: no repite su trabajo) ---")
     triggers = db.todos(conn, """SELECT tgrelid::regclass::text AS t, tgname FROM pg_trigger
                                  WHERE NOT tgisinternal ORDER BY 1, 2""")
     for f in triggers:
         print(f"{f['t']}: {f['tgname']}")
     if not triggers:
         print("Ninguno.")
+
+    print("\n--- Objetos adicionales de la aplicación (database/mejoras.sql) ---")
+    ok = db.uno(conn, "SELECT to_regprocedure('sp_registrar_pago(integer,integer,numeric,character varying)') IS NOT NULL AS ok")["ok"]
+    print("Instalados." if ok else "Faltan: se instalan solos al abrir la aplicación (main.py).")
 
     if "usuario" in reales:
         n = db.uno(conn, """SELECT COUNT(*) AS n FROM usuario

@@ -18,12 +18,16 @@ def panel(ctx):
     if "pedidos" in mods:
         salida["pedidos"] = db.uno(ctx.conn, """
             SELECT COUNT(*) AS n FROM pedido_pendiente WHERE ppen_estado = ANY(%s)""",
-            ([ESTADOS["PED_PENDIENTE"], ESTADOS["PED_PREPARACION"], ESTADOS["PED_LISTO"]],))["n"]
+            ([ESTADOS["PED_PENDIENTE"], ESTADOS["PED_PREPARACION"]],))["n"]
     if "inventario" in mods or "vender" in mods:
+        # Vista v_insumo_bajo_stock (definida en la base de datos).
         salida["bajo_stock"] = db.todos(ctx.conn, """
             SELECT insu_nombre, insu_stock_actual, insu_stock_minimo, insu_unidad_medida
-            FROM insumo WHERE insu_estado = %s AND insu_stock_actual <= insu_stock_minimo
-            ORDER BY insu_nombre""", (ESTADOS["ACTIVO"],))
+            FROM v_insumo_bajo_stock ORDER BY insu_nombre""")
+    if "ventas" in mods:
+        # Función fn_total_ventas_registradas().
+        salida["ventas_registradas"] = db.uno(
+            ctx.conn, "SELECT fn_total_ventas_registradas() AS n")["n"]
     return salida
 
 
@@ -55,5 +59,5 @@ def reportes(ctx):
         "compras": db.uno(ctx.conn, """
             SELECT COALESCE(SUM(comp_total_compra), 0) AS total FROM compra
             WHERE comp_estado = %s AND comp_fecha_compra BETWEEN %s AND %s""",
-            (ESTADOS["COMPRA_RECIBIDA"], desde, hasta))["total"],
+            (ESTADOS["COMPRA_COMPLETADA"], desde, hasta))["total"],
     }

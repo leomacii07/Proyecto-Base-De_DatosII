@@ -45,9 +45,9 @@ export const redondear = (n) => Math.round(n * 100) / 100;
 
 export function chip(valor) {
   const E = S.E;
-  const ok = [E.ACTIVO, E.CAJA_ABIERTA, E.VENTA_COMPLETADA, E.COMPRA_RECIBIDA, E.PED_LISTO, E.PED_ENTREGADO, E.MOV_ENTRADA];
+  const ok = [E.ACTIVO, E.CAJA_ABIERTA, E.VENTA_COMPLETADA, E.COMPRA_COMPLETADA, E.PED_ENTREGADO, E.MOV_ENTRADA, E.MOV_AJUSTE_MAS];
   const mal = [E.VENTA_ANULADA, E.PED_CANCELADO, E.INACTIVO, E.COMPRA_ANULADA];
-  const aviso = [E.PED_PENDIENTE, E.PED_PREPARACION, E.COMPRA_PENDIENTE, E.MOV_SALIDA];
+  const aviso = [E.PED_PENDIENTE, E.PED_PREPARACION, E.MOV_SALIDA, E.MOV_AJUSTE_MENOS, E.MOV_MERMA];
   const clase = ok.includes(valor) ? "ok" : mal.includes(valor) ? "mal" : aviso.includes(valor) ? "aviso" : "";
   return h("span", { class: "chip " + clase }, String(valor ?? "—").replace("_", " ").toLowerCase().replace("preparacion", "preparación").replace(/^./, (c) => c.toUpperCase()));
 }

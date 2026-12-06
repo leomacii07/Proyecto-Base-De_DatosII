@@ -1,7 +1,7 @@
 """Qué módulos puede usar cada rol (el nombre se compara sin mayúsculas)."""
 
 TODOS = ["panel", "vender", "ventas", "pedidos", "caja", "clientes", "productos",
-         "inventario", "compras", "proveedores", "reportes", "usuarios"]
+         "inventario", "compras", "proveedores", "reportes", "usuarios", "basedatos"]
 
 POR_ROL = {
     "administrador": TODOS,

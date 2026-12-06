@@ -9,7 +9,8 @@ export async function panel(cont) {
     h("div", { class: "rejilla" },
       p.hoy ? tarjeta("Ventas de hoy", dinero(p.hoy.total), `${p.hoy.cantidad} venta(s)`) : null,
       p.pedidos !== undefined ? tarjeta("Pedidos por entregar", p.pedidos) : null,
-      p.bajo_stock ? tarjeta("Insumos por reponer", p.bajo_stock.length) : null));
+      p.bajo_stock ? tarjeta("Insumos por reponer", p.bajo_stock.length, "Vista v_insumo_bajo_stock") : null,
+      p.ventas_registradas !== undefined ? tarjeta("Ventas registradas", p.ventas_registradas.toLocaleString("es-CO"), "Función fn_total_ventas_registradas()") : null));
   if (p.bajo_stock) cont.append(h("h2", { style: "margin:8px 0 10px" }, "Insumos en el mínimo o por debajo"), tabla([
     { t: "Insumo", v: (i) => i.insu_nombre },
     { t: "Hay", num: true, v: (i) => `${cantidad(i.insu_stock_actual)} ${i.insu_unidad_medida}` },
@@ -58,15 +59,14 @@ export async function compras(cont, recargar) {
     ], [{}], "Agregar línea", "compra", () => sumar());
     sumar();
     const hoy = new Date().toLocaleDateString("sv-SE");
-    const recibida = h("input", { type: "checkbox", checked: true, style: "width:auto" });
     dialogo("Registrar compra", [
       h("div", { class: "dos" },
         campo({ n: "prov_id", t: "Proveedor", req: true, opciones: proveedores.filter((p) => p.prov_estado === S.E.ACTIVO).map((p) => [p.prov_id, p.prov_nombre]) }),
         campo({ n: "fecha", t: "Fecha", tipo: "date", defecto: hoy })),
       filas.nodo, total,
-      h("label", null, recibida, " La mercancía ya llegó (sumar al inventario)"),
+      h("p", { class: "suave" }, "Al guardar, un trigger de la base de datos suma cada línea al inventario, actualiza el último costo y calcula el total."),
     ], async (d) => {
-      await api("compras", { ...d, lineas: filas.leer(), recibida: recibida.checked });
+      await api("compras", { ...d, lineas: filas.leer() });
       avisar("Compra registrada.");
       recargar();
     }, { ancho: true });
@@ -77,8 +77,7 @@ export async function compras(cont, recargar) {
     { t: "Detalle", v: (c) => h("div", null, c.detalles.map((d) => h("div", null, `${cantidad(d.dcom_cantidad)} ${d.insu_unidad_medida} de ${d.insu_nombre}`))) },
     { t: "Total", num: true, v: (c) => dinero(c.comp_total_compra) }, { t: "Estado", v: (c) => chip(c.comp_estado) },
     { t: "", v: (c) => h("div", { class: "acciones" },
-      c.comp_estado === S.E.COMPRA_PENDIENTE ? accion(c, "Recibir", "recibir", `¿Llegó la compra #${c.comp_id}? Se sumará al inventario.`) : null,
-      c.comp_estado !== S.E.COMPRA_ANULADA ? accion(c, "Anular", "anular", `¿Anular la compra #${c.comp_id}?`) : null) },
+      c.comp_estado !== S.E.COMPRA_ANULADA ? accion(c, "Anular", "anular", `¿Anular la compra #${c.comp_id}? Se sacará del inventario lo que entró.`) : null) },
   ], lista, "Todavía no hay compras.");
   cont.append(encabezado("Compras", buscar, boton("Registrar compra", nueva, "primario")), zona);
 }

@@ -16,4 +16,5 @@ with db.transaccion() as conn:
             sys.exit("Las tablas ya existen: no se modificó nada. Usa verificar_bd.py.")
         conn.execute((carpeta / "schema.sql").read_text(encoding="utf-8"))
     conn.execute((carpeta / "datos_iniciales.sql").read_text(encoding="utf-8"))
+    conn.execute((carpeta / "mejoras.sql").read_text(encoding="utf-8"))
 print("Listo. Ahora ejecuta: python herramientas/crear_admin.py")
