@@ -1,5 +1,9 @@
 // Punto de venta, cobro, comprobante, historial y pedidos.
+<<<<<<< HEAD
 import { S, api, h, dinero, cantidad, fechaHora, chip, boton, encabezado, conBuscador, campo, dialogo, confirmar, intentar, avisar, redondear, historial, listaConFiltros, selectorCliente } from "./ui.js";
+=======
+import { S, api, h, dinero, cantidad, fechaHora, chip, boton, encabezado, conBuscador, campo, dialogo, confirmar, intentar, avisar, redondear } from "./ui.js";
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8
 
 const carrito = new Map(); // prod_id -> cantidad (se conserva al cambiar de pantalla)
 let categoria = null;
@@ -37,6 +41,24 @@ export function cobrar(total, metodos, enviar) {
   }, { textoGuardar: "Registrar venta" });
 }
 
+// La base tiene miles de clientes: se busca por texto en vez de cargarlos todos.
+function selectorCliente() {
+  const sel = h("select", null, h("option", { value: "" }, "Mostrador (sin cliente)"));
+  const q = h("input", { type: "search", placeholder: "Buscar cliente…", "aria-label": "Buscar cliente" });
+  let espera;
+  q.addEventListener("input", () => {
+    clearTimeout(espera);
+    espera = setTimeout(async () => {
+      const texto = q.value.trim();
+      const r = texto.length >= 2 ? await api("clientes-buscar?q=" + encodeURIComponent(texto)).catch(() => []) : [];
+      sel.replaceChildren(h("option", { value: "" }, "Mostrador (sin cliente)"),
+        r.map((c) => h("option", { value: c.clie_id }, c.clie_nombre + (c.clie_telefono ? " · " + c.clie_telefono : ""))));
+      if (r.length) sel.value = r[0].clie_id;
+    }, 250);
+  });
+  return { sel, nodo: h("div", { class: "filas" }, q, sel) };
+}
+
 export async function comprobante(id) {
   const v = await api("ventas/" + id);
   dialogo(`${S.negocio} — Venta #${v.vent_id}`, h("div", { class: "ticket filas" },
@@ -52,7 +74,11 @@ export async function comprobante(id) {
       h("div", null, `Registros en las tablas aud_*: ${v.control.registros_auditoria}`),
       v.movimientos.length ? h("div", null, "Movimientos de inventario creados por triggers:") : null,
       v.movimientos.map((m) => h("div", { class: "suave" }, `${m.minv_tipo_movimiento} ${cantidad(m.minv_cantidad)} ${m.insu_unidad_medida} de ${m.insu_nombre}`))) : null),
+<<<<<<< HEAD
   null, { extra: [boton("Historial", () => intentar(() => historial("ventas", v.vent_id, `venta #${v.vent_id}`))), boton("Imprimir", () => window.print())] });
+=======
+  null, { extra: [boton("Imprimir", () => window.print())] });
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8
 }
 
 export async function vender(cont, recargar) {

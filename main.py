@@ -12,7 +12,12 @@ import webbrowser
 from pathlib import Path
 
 try:
+<<<<<<< HEAD
     from backend import config, db, estados, mejoras
+=======
+    from backend import config, db, estados
+    from backend.modulos import basedatos
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8
     from backend.servidor import crear_servidor
 except ImportError as e:
     sys.exit(f"Falta una dependencia ({e}). Ejecuta: python -m pip install -r requirements.txt")
@@ -42,9 +47,15 @@ def main():
         with db.transaccion() as conn:
             conn.execute("SELECT 1 FROM usuario LIMIT 1")
             estados.verificar(conn)
+<<<<<<< HEAD
             if not mejoras.instaladas(conn):
                 mejoras.instalar(conn)
                 print("Se instalaron los procedimientos, la auditoría con usuario y sus índices (database/mejoras.sql).")
+=======
+            if not basedatos.mejoras_instaladas(conn):
+                basedatos.instalar_mejoras(conn)
+                print("Se instalaron los procedimientos y la auditoría con usuario (database/mejoras.sql).")
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8
     except Exception as e:
         print(f"AVISO: no pude leer la base de datos: {e}\nRevisa config.ini.")
 

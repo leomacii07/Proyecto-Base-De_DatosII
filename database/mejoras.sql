@@ -133,6 +133,7 @@ BEGIN
     UPDATE public.venta SET vent_estado = 'Anulada' WHERE vent_id = p_vent_id;
 END;
 $$;
+<<<<<<< HEAD
 
 -- ---------------------------------------------------------------------------------------------
 -- 4. Índices de las tablas de auditoría. La aplicación muestra el «Historial» de cada registro
@@ -169,3 +170,5 @@ BEGIN
         EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON public.%I (fecha_operacion)', 'ix_' || nombre || '_fecha', nombre);
     END LOOP;
 END $$;
+=======
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8

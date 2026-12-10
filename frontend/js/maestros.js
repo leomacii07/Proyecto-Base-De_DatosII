@@ -136,7 +136,11 @@ export async function inventario(cont, recargar) {
   const ajustar = (refrescar) => dialogo("Registrar movimiento", [
     campo({ n: "insu_id", t: "Insumo", req: true, opciones: insumos.map((i) => [i.insu_id, `${i.insu_nombre} — hay ${cantidad(i.insu_stock_actual)} ${i.insu_unidad_medida}`]) }),
     h("div", { class: "dos" },
+<<<<<<< HEAD
       campo({ n: "tipo", t: "Tipo", req: true, opciones: tipos }),
+=======
+      campo({ n: "tipo", t: "Tipo", req: true, opciones: [[S.E.MOV_ENTRADA, "Entrada"], [S.E.MOV_SALIDA, "Salida"], [S.E.MOV_AJUSTE_MAS, "Ajuste + (corrige hacia arriba)"], [S.E.MOV_AJUSTE_MENOS, "Ajuste − (corrige hacia abajo)"], [S.E.MOV_MERMA, "Merma (daño, vencimiento)"]] }),
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8
       campo({ n: "cantidad", t: "Cantidad", req: true, tipo: "number", paso: "0.001", min: 0 })),
     campo({ n: "motivo", t: "Motivo", req: true, max: 255 }),
     h("p", { class: "suave" }, "Al guardar, el trigger tg_minv_actualiza_stock cambia el stock del insumo y un trigger de auditoría deja el registro en aud_movimiento_inventario."),

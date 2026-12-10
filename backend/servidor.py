@@ -12,8 +12,13 @@ import psycopg
 
 from . import config, db, permisos, restricciones, seguridad
 from .estados import ESTADOS
+<<<<<<< HEAD
 from .modulos import (auditoria, caja, catalogos, compras, inventario, pedidos,  # noqa: F401
                       productos, reportes, respaldos, sesion, usuarios, ventas)
+=======
+from .modulos import (basedatos, caja, catalogos, compras, inventario, pedidos,  # noqa: F401
+                      productos, reportes, sesion, usuarios, ventas)
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8
 from .rutas import RUTAS
 from .validacion import ErrorApp
 
@@ -34,6 +39,7 @@ def error_de_bd(e):
     if isinstance(e, psycopg.errors.UniqueViolation):
         return 409, restricciones.texto_unico(e)
     if isinstance(e, psycopg.errors.ForeignKeyViolation):
+<<<<<<< HEAD
         return 409, restricciones.texto_llave_foranea(e)
     if isinstance(e, psycopg.errors.RaiseException):
         # Mensajes escritos por nuestros triggers y procedimientos (RAISE EXCEPTION). Como PostgreSQL
@@ -42,6 +48,16 @@ def error_de_bd(e):
         return 409, f"{mensaje}. No se guardó nada: la operación completa se deshizo (ROLLBACK)."
     if isinstance(e, psycopg.errors.CheckViolation):
         return 400, restricciones.texto_check(e)
+=======
+        return 409, ("El registro está relacionado con otra información y no se puede eliminar. "
+                     "Si tiene estado, márcalo como inactivo.")
+    if isinstance(e, psycopg.errors.RaiseException):
+        # Mensajes escritos por nuestros triggers y procedimientos (RAISE EXCEPTION).
+        return 409, getattr(e.diag, "message_primary", None) or str(e)
+    if isinstance(e, psycopg.errors.CheckViolation):
+        return 400, (f"Un dato no cumple la restricción «{e.diag.constraint_name}» de la tabla "
+                     f"{e.diag.table_name}.")
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8
     if isinstance(e, psycopg.errors.NotNullViolation):
         return 400, f"Falta un dato obligatorio: {e.diag.column_name}."
     if isinstance(e, psycopg.OperationalError):

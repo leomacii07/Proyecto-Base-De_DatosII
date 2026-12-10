@@ -12,6 +12,9 @@ from .auditoria import huella
 TIPOS_MANUALES = ("MOV_ENTRADA", "MOV_SALIDA", "MOV_AJUSTE_MAS", "MOV_AJUSTE_MENOS", "MOV_MERMA")
 
 
+TIPOS_MANUALES = ("MOV_ENTRADA", "MOV_SALIDA", "MOV_AJUSTE_MAS", "MOV_AJUSTE_MENOS", "MOV_MERMA")
+
+
 def mover(conn, insu_id, usua_id, tipo, cantidad, motivo, dcom_id=None, dven_id=None):
     """Registra el movimiento en movimiento_inventario.
 

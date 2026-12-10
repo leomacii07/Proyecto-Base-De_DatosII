@@ -40,7 +40,11 @@ def listar(ctx):
         ([c["comp_id"] for c in compras],))
     for c in compras:
         c["detalles"] = [d for d in detalles if d["dcom_comp_id"] == c["comp_id"]]
+<<<<<<< HEAD
     return {"filas": compras, "hay_mas": hay_mas, "indices": indices}
+=======
+    return compras
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8
 
 
 @ruta("POST", "/api/compras", modulo="compras")

@@ -38,6 +38,7 @@ y ejecuta `python main.py`.
     main.py                 arranca el servidor local y abre la ventana
     backend/servidor.py     servidor HTTP, sesiones, permisos y errores
     backend/db.py           conexión y transacciones
+<<<<<<< HEAD
     backend/modulos/        lógica de cada módulo (auditoria.py = historial, respaldos.py = copias)
     backend/estados.py      textos de estados y tipos (los mismos de los CHECK de tu base)
     backend/permisos.py     módulos por rol
@@ -45,6 +46,12 @@ y ejecuta `python main.py`.
     backend/restricciones.py mensajes claros para CHECK, UNIQUE y llaves foráneas
     backend/mejoras.py      instala database/mejoras.sql al arrancar
     frontend/               index.html, css/ y js/
+=======
+    backend/modulos/        lógica de cada módulo (basedatos.py = pantalla «Base de datos»)
+    backend/estados.py      textos de estados y tipos (los mismos de los CHECK de tu base)
+    backend/permisos.py     módulos por rol
+    frontend/               index.html, css/ y js/ (js/basedatos.js = pantalla «Base de datos»)
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8
     database/               schema.sql (esquema real), datos_iniciales.sql y mejoras.sql
     herramientas/           inicializar, verificar y crear administrador
     respaldos/              copias creadas desde la aplicación
@@ -54,6 +61,7 @@ Flujo: interfaz (JavaScript) → API en `127.0.0.1` (Python) → PostgreSQL.
 
 ## Los temas de la asignatura dentro de la aplicación
 
+<<<<<<< HEAD
 No hay una pantalla aparte: cada tema se ve dentro de las pantallas normales del negocio.
 
 | Tema | Dónde se ve en la aplicación |
@@ -67,6 +75,21 @@ No hay una pantalla aparte: cada tema se ve dentro de las pantallas normales del
 | Auditoría | Al crear, editar o eliminar aparece un aviso con la tabla `aud_*` y la operación (I/U/D). Botón **Historial** en clientes, productos, insumos, ventas, compras, etc. Inicio (admin) muestra la actividad reciente |
 | Índices | Ventas, Compras, Movimientos de inventario (kardex) y Clientes filtran por columnas con índice; la pantalla indica cuál usó y el administrador puede pulsar **Ver plan de ejecución** (EXPLAIN ANALYZE) |
 | Respaldo y restauración | Configuración → *Copias de seguridad*: crear .backup/.sql y restaurar (pide escribir RESTAURAR y hace antes una copia automática) |
+=======
+El menú **Base de datos** (solo administrador) tiene una pestaña por tema, cada una con una
+analogía, la definición formal y una prueba en vivo sobre tus objetos reales:
+
+| Tema | Dónde se ve en la aplicación |
+|---|---|
+| Tablas, relaciones y restricciones | Base de datos → *Tablas y restricciones*: columnas, PK, FK, UNIQUE, CHECK, vistas |
+| Funciones | *Funciones*: ejecutar `fn_*`. Inicio usa `fn_total_ventas_registradas()`; el comprobante usa `fn_valor_total_venta_productos()` y `fn_total_pagos_venta()` |
+| Procedimientos | *Procedimientos*: `CALL` con COMMIT o ROLLBACK. Cobrar usa `sp_registrar_pago`; anular venta usa `sp_anular_venta` |
+| COMMIT y ROLLBACK | *Transacciones*: tres escenarios paso a paso (trigger + ROLLBACK, venta sin stock, SAVEPOINT) |
+| Triggers | *Triggers*: lista, código y la cadena que se dispara al vender |
+| Auditoría | *Auditoría*: las 18 tablas `aud_*`, con filtros por operación, usuario y fila |
+| Índices | *Índices*: lista (marca los repetidos), EXPLAIN ANALYZE con/sin índices, índice temporal con ROLLBACK |
+| Respaldo y restauración | *Respaldo*: pg_dump (.backup o .sql) y pg_restore en una sola transacción |
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8
 
 Respaldos: hacen falta `pg_dump`, `pg_restore` y `psql`. La app los busca sola; si no, escribe en
 `config.ini` (sección `[aplicacion]`) `pg_bin = C:\Program Files\PostgreSQL\16\bin`. Un `.backup` creado
@@ -81,7 +104,10 @@ la app, y se puede repetir sin problema) agrega:
 - Auditoría con el usuario real de la app (antes siempre quedaba `postgres`).
 - Corrección de `sp_registrar_venta`: la versión original duplicaba el total y el descuento de stock.
 - `sp_registrar_pago` y `sp_anular_venta`.
+<<<<<<< HEAD
 - Índices sobre las tablas `aud_*` (por id del registro y por fecha) para que el Historial sea rápido.
+=======
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8
 
 ## Reglas de negocio (supuestos: confírmalos con tu equipo)
 

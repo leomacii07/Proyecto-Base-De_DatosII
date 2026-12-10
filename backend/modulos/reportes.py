@@ -28,11 +28,14 @@ def panel(ctx):
         # Función fn_total_ventas_registradas().
         salida["ventas_registradas"] = db.uno(
             ctx.conn, "SELECT fn_total_ventas_registradas() AS n")["n"]
+<<<<<<< HEAD
     if permisos.es_admin(ctx.usuario):
         from .respaldos import _listar_respaldos
         copias = _listar_respaldos()
         salida["ultimo_respaldo"] = copias[0]["fecha"] if copias else None
         salida["es_admin"] = True
+=======
+>>>>>>> 4bc2c2a139b5cf2b2d9dab29d16f09b4a50bd1f8
     return salida
 
 

@@ -3,11 +3,12 @@ import { S, api, h, boton, campo, dialogo, leer, avisar } from "./ui.js";
 import { clientes, proveedores, productos, inventario, usuarios } from "./maestros.js";
 import { vender, historialVentas, pedidos, vaciarCarrito } from "./ventas.js";
 import { panel, caja, compras, reportes } from "./gestion.js";
+import { basedatos } from "./basedatos.js";
 
 const VISTAS = {
   panel: ["Inicio", panel, "🏠"], vender: ["Vender", vender, "🍦"], ventas: ["Ventas", historialVentas, "🧾"], pedidos: ["Pedidos", pedidos, "📋"],
   caja: ["Caja", caja, "💵"], clientes: ["Clientes", clientes, "👥"], productos: ["Productos", productos, "🍧"], inventario: ["Inventario", inventario, "📦"],
-  compras: ["Compras", compras, "🛒"], proveedores: ["Proveedores", proveedores, "🚚"], reportes: ["Reportes", reportes, "📊"], usuarios: ["Configuración", usuarios, "⚙️"],
+  compras: ["Compras", compras, "🛒"], proveedores: ["Proveedores", proveedores, "🚚"], reportes: ["Reportes", reportes, "📊"], usuarios: ["Configuración", usuarios, "⚙️"], basedatos: ["Base de datos", basedatos, "🗄️"],
 };
 const app = document.getElementById("app");
 let turno = 0; // descarta respuestas de una pantalla que ya no se está viendo
