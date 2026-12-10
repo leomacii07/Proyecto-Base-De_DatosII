@@ -3,27 +3,33 @@ from .. import db
 from ..estados import ESTADOS
 from ..rutas import ruta
 from ..validacion import ErrorApp, entero, numero, texto
+from .auditoria import huella
 
 
 @ruta("GET", "/api/productos", modulo=("productos", "vender", "pedidos"))
 def listar(ctx):
-    productos = db.todos(ctx.conn, """
+    conn = ctx.conn
+    productos = db.todos(conn, """
         SELECT p.*, c.cate_nombre FROM producto p
         LEFT JOIN categoria_producto c ON c.cate_id = p.prod_cate_id
         ORDER BY p.prod_nombre""")
-    recetas = db.todos(ctx.conn, """
+    recetas = db.todos(conn, """
         SELECT r.pins_prod_id, r.pins_insu_id, r.pins_cantidad_requerida,
                i.insu_nombre, i.insu_unidad_medida, i.insu_costo_unitario, i.insu_stock_actual
         FROM producto_insumo r JOIN insumo i ON i.insu_id = r.pins_insu_id
         ORDER BY i.insu_nombre""")
+    # Las vistas v_producto_costo y v_producto_disponibilidad calculan costo, margen y unidades
+    # que alcanzan con el stock actual.
+    costos = {r["prod_id"]: r for r in db.todos(conn, "SELECT * FROM v_producto_costo")}
+    disponibles = {r["prod_id"]: r["unidades_disponibles"]
+                   for r in db.todos(conn, "SELECT * FROM v_producto_disponibilidad")}
     for p in productos:
         receta = [r for r in recetas if r["pins_prod_id"] == p["prod_id"]]
         p["receta"] = receta
-        p["costo"] = round(sum(r["pins_cantidad_requerida"] * r["insu_costo_unitario"]
-                               for r in receta), 2)
-        # Unidades que se pueden preparar con el stock actual (None = sin receta).
-        p["disponibles"] = min((int(r["insu_stock_actual"] // r["pins_cantidad_requerida"])
-                                for r in receta), default=None)
+        p["costo"] = costos[p["prod_id"]]["costo_receta"]
+        p["margen"] = costos[p["prod_id"]]["margen"]
+        # None = producto sin receta (no se controla el inventario).
+        p["disponibles"] = disponibles[p["prod_id"]] if receta else None
     return productos
 
 
@@ -60,7 +66,7 @@ def _guardar_receta(conn, prod_id, receta):
 def crear(ctx):
     nuevo = db.insertar(ctx.conn, "producto", _datos(ctx.datos), "prod_id")
     _guardar_receta(ctx.conn, nuevo, ctx.datos.get("receta", []))
-    return {"id": nuevo}
+    return {"id": nuevo, **huella(ctx.conn, "productos", nuevo)}
 
 
 @ruta("PUT", "/api/productos/{id}", modulo="productos")
@@ -68,11 +74,24 @@ def editar(ctx, id):
     if not db.actualizar(ctx.conn, "producto", _datos(ctx.datos), "prod_id", id):
         raise ErrorApp("El producto no existe.", 404)
     _guardar_receta(ctx.conn, id, ctx.datos.get("receta", []))
-    return {}
+    return huella(ctx.conn, "productos", id)
 
 
 @ruta("DELETE", "/api/productos/{id}", modulo="productos")
 def borrar(ctx, id):
     ctx.conn.execute("DELETE FROM producto_insumo WHERE pins_prod_id = %s", (id,))
     ctx.conn.execute("DELETE FROM producto WHERE prod_id = %s", (id,))
-    return {}
+    return huella(ctx.conn, "productos", id)
+
+
+@ruta("POST", "/api/productos/helado", modulo="productos")
+def helado_rapido(ctx):
+    """Alta rápida con el procedimiento almacenado sp_registrar_helado (valida que el precio sea > 0)."""
+    d = ctx.datos
+    nombre = texto(d, "nombre", "Nombre", 100, True)
+    sabor = texto(d, "sabor", "Sabor", 100, True)
+    precio = numero(d.get("precio"), "Precio de venta")  # el procedimiento rechaza precios <= 0
+    cate = entero(d.get("cate_id"), "Categoría")
+    ctx.conn.execute("CALL sp_registrar_helado(%s, %s, %s, %s, %s)", (nombre, sabor, precio, 1, cate))
+    nuevo = db.uno(ctx.conn, "SELECT prod_id FROM producto WHERE prod_nombre = %s", (nombre,))["prod_id"]
+    return {"id": nuevo, **huella(ctx.conn, "productos", nuevo)}

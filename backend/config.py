@@ -21,6 +21,7 @@ def cargar():
             "password": env("HELADERIA_DB_PASSWORD") or bd.get("clave", ""),
         },
         "nombre": app.get("nombre", "Heladería"),
+        "pg_bin": env("HELADERIA_PG_BIN") or app.get("pg_bin", "").strip(),
         "codigo": env("HELADERIA_CODIGO") or app.get("codigo_registro", "").strip(),
         "puerto": int(env("HELADERIA_PUERTO") or app.get("puerto", "8765")),
     }

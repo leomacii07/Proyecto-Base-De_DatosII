@@ -1,10 +1,11 @@
 """Altas, consultas, cambios y bajas de las tablas maestras sencillas."""
 from datetime import datetime
 
-from .. import db
+from .. import consultas, db
 from ..estados import ESTADOS
 from ..rutas import ruta
 from ..validacion import ErrorApp, texto
+from .auditoria import huella
 
 # (columna, etiqueta, longitud, obligatorio)
 CATALOGOS = {
@@ -14,6 +15,7 @@ CATALOGOS = {
         "campos": [("clie_nombre", "Nombre", 150, True), ("clie_telefono", "Teléfono", 20, False),
                    ("clie_email", "Correo", 150, False), ("clie_direccion", "Dirección", 255, False)],
         "fecha_alta": "clie_fecha_registro",
+        "remoto": True,  # miles de filas: se busca en el servidor (idx_cliente_email) en vez de cargarlas todas
     },
     "proveedores": {
         "tabla": "proveedor", "pk": "prov_id", "orden": "prov_nombre",
@@ -56,6 +58,8 @@ def _registrar(nombre, cat):
 
     @ruta("GET", base, modulo=cat["leer"])
     def listar(ctx):
+        if cat.get("remoto"):
+            return _buscar(ctx, cat)
         return db.todos(ctx.conn, f"SELECT * FROM {tabla} ORDER BY {cat['orden']}")
 
     @ruta("POST", base, modulo=cat["escribir"])
@@ -63,20 +67,50 @@ def _registrar(nombre, cat):
         datos = _datos(cat, ctx.datos)
         if "fecha_alta" in cat:
             datos[cat["fecha_alta"]] = datetime.now()
-        return {"id": db.insertar(ctx.conn, tabla, datos, pk)}
+        nuevo = db.insertar(ctx.conn, tabla, datos, pk)
+        return {"id": nuevo, **huella(ctx.conn, nombre, nuevo)}
 
     @ruta("PUT", base + "/{id}", modulo=cat["escribir"])
     def editar(ctx, id):
         if not db.actualizar(ctx.conn, tabla, _datos(cat, ctx.datos), pk, id):
             raise ErrorApp("El registro no existe.", 404)
-        return {}
+        return huella(ctx.conn, nombre, id)
 
     @ruta("DELETE", base + "/{id}", modulo=cat["escribir"])
     def borrar(ctx, id):
         if not ctx.conn.execute(f"DELETE FROM {tabla} WHERE {pk} = %s", (id,)).rowcount:
             raise ErrorApp("El registro no existe.", 404)
-        return {}
+        return huella(ctx.conn, nombre, id)
+
+
+def _buscar(ctx, cat):
+    """Lista de una tabla grande: los últimos 100 o la búsqueda del usuario.
+
+    Un correo completo se busca con «=» y usa el índice idx_cliente_email. El nombre o teléfono se
+    buscan con ILIKE '%texto%', que ningún índice B-tree puede acelerar (recorre la tabla).
+    """
+    q = (ctx.consulta.get("q") or "").strip()
+    sql, params = f"SELECT * FROM {cat['tabla']}", []
+    if "@" in q and " " not in q:
+        sql += " WHERE clie_email = %s"; params = [q]
+    elif q:
+        sql += " WHERE clie_nombre ILIKE %s OR clie_telefono ILIKE %s"; params = [f"%{q}%"] * 2
+    sql += f" ORDER BY {cat['pk']} DESC LIMIT {consultas.LIMITE}"
+    plan = consultas.plan_si_se_pide(ctx, sql, params)
+    return plan or db.todos(ctx.conn, sql, params)
 
 
 for _nombre, _cat in CATALOGOS.items():
     _registrar(_nombre, _cat)
+
+
+@ruta("GET", "/api/clientes-buscar", modulo=("vender", "pedidos", "clientes"))
+def buscar_clientes(ctx):
+    """Búsqueda por nombre, teléfono o correo para el punto de venta (la base tiene miles)."""
+    q = (ctx.consulta.get("q") or "").strip()
+    if len(q) < 2:
+        return []
+    return db.todos(ctx.conn, """
+        SELECT clie_id, clie_nombre, clie_telefono FROM cliente
+        WHERE clie_nombre ILIKE %s OR clie_telefono ILIKE %s OR clie_email ILIKE %s
+        ORDER BY clie_nombre LIMIT 25""", ((f"%{q}%",) * 3))

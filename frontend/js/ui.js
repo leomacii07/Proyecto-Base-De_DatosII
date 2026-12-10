@@ -45,9 +45,9 @@ export const redondear = (n) => Math.round(n * 100) / 100;
 
 export function chip(valor) {
   const E = S.E;
-  const ok = [E.ACTIVO, E.CAJA_ABIERTA, E.VENTA_COMPLETADA, E.COMPRA_RECIBIDA, E.PED_LISTO, E.PED_ENTREGADO, E.MOV_ENTRADA];
+  const ok = [E.ACTIVO, E.CAJA_ABIERTA, E.VENTA_COMPLETADA, E.COMPRA_COMPLETADA, E.PED_ENTREGADO, E.MOV_ENTRADA, E.MOV_AJUSTE_MAS];
   const mal = [E.VENTA_ANULADA, E.PED_CANCELADO, E.INACTIVO, E.COMPRA_ANULADA];
-  const aviso = [E.PED_PENDIENTE, E.PED_PREPARACION, E.COMPRA_PENDIENTE, E.MOV_SALIDA];
+  const aviso = [E.PED_PENDIENTE, E.PED_PREPARACION, E.MOV_SALIDA, E.MOV_AJUSTE_MENOS, E.MOV_MERMA];
   const clase = ok.includes(valor) ? "ok" : mal.includes(valor) ? "mal" : aviso.includes(valor) ? "aviso" : "";
   return h("span", { class: "chip " + clase }, String(valor ?? "—").replace("_", " ").toLowerCase().replace("preparacion", "preparación").replace(/^./, (c) => c.toUpperCase()));
 }
@@ -134,4 +134,103 @@ export function filasEditables(columnas, iniciales, textoAgregar, clase = "", al
   iniciales.forEach(agregar);
   const leerFilas = () => [...zona.children].map((f) => Object.fromEntries([...f.querySelectorAll("[data-n]")].map((i) => [i.dataset.n, i.value])));
   return { nodo: h("div", { class: "filas" }, zona, h("div", null, boton(textoAgregar, () => agregar(), "chico"))), leer: leerFilas, agregar };
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Auditoría: cada cambio queda en una tabla aud_* (triggers de la base de datos).
+// ---------------------------------------------------------------------------------------------
+const OPERACION = { I: "Creó", U: "Modificó", D: "Eliminó" };
+
+// Texto para añadir al aviso de «Guardado»: la respuesta trae la última fila de auditoría del registro.
+export const marca = (r) => r?.auditoria ? ` Auditoría: ${OPERACION[r.auditoria.operacion].toLowerCase()} · ${r.auditoria.tabla} · ${r.auditoria.usuario}.` : "";
+
+const nombreCampo = (c) => c.split("_").slice(1).join(" ");
+function valorAud(v) {
+  if (v === null || v === undefined || v === "") return "—";
+  if (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v)) return fechaHora(v);
+  if (typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v)) return fecha(v);
+  if (typeof v === "number") return cantidad(v);
+  return String(v);
+}
+
+export async function historial(entidad, id, titulo) {
+  const r = await api(`historial?entidad=${encodeURIComponent(entidad)}&id=${id}`);
+  const eventos = r.eventos.map((e) => h("div", { class: "evento " + e.operacion },
+    h("div", { class: "evento-cab" },
+      h("span", { class: "chip " + (e.operacion === "I" ? "ok" : e.operacion === "D" ? "mal" : "aviso") }, OPERACION[e.operacion]),
+      h("b", null, e.etiqueta + (e.tabla !== r.tabla ? " #" + e.registro : "")),
+      h("span", { class: "suave" }, `${fechaHora(e.fecha)} · ${e.usuario}`)),
+    e.operacion === "U"
+      ? (e.cambios.length ? h("ul", null, e.cambios.map((c) => h("li", null, h("b", null, nombreCampo(c.campo) + ": "), `${valorAud(c.antes)} → ${valorAud(c.despues)}`)))
+        : h("div", { class: "suave" }, "Se guardó sin cambiar ningún dato."))
+      : h("div", { class: "suave" }, Object.entries(e.datos).slice(0, 8).map(([k, v]) => `${nombreCampo(k)}: ${valorAud(v)}`).join(" · "))));
+  dialogo(`Historial · ${titulo}`, h("div", { class: "filas historial" },
+    h("p", { class: "suave" }, `Cada creación, cambio o eliminación queda guardado por un trigger en la tabla ${r.tabla} (y en las de sus detalles), con la fecha y el usuario.`),
+    eventos.length ? eventos : h("div", { class: "suave" }, "Este registro no tiene movimientos de auditoría.")), null, { ancho: true });
+}
+
+export const botonHistorial = (entidad, id, titulo) => boton("Historial", () => intentar(() => historial(entidad, id, titulo)), "chico");
+
+// ---------------------------------------------------------------------------------------------
+// Búsqueda de clientes (la base tiene miles: se busca por texto en vez de cargarlos todos).
+// ---------------------------------------------------------------------------------------------
+export function selectorCliente(textoVacio = "Mostrador (sin cliente)") {
+  const sel = h("select", null, h("option", { value: "" }, textoVacio));
+  const q = h("input", { type: "search", placeholder: "Buscar cliente…", "aria-label": "Buscar cliente" });
+  let espera;
+  q.addEventListener("input", () => {
+    clearTimeout(espera);
+    espera = setTimeout(async () => {
+      const texto = q.value.trim();
+      const r = texto.length >= 2 ? await api("clientes-buscar?q=" + encodeURIComponent(texto)).catch(() => []) : [];
+      sel.replaceChildren(h("option", { value: "" }, textoVacio),
+        r.map((c) => h("option", { value: c.clie_id }, c.clie_nombre + (c.clie_telefono ? " · " + c.clie_telefono : ""))));
+      if (r.length) sel.value = r[0].clie_id;
+    }, 250);
+  });
+  return { sel, nodo: h("div", { class: "filas" }, q, sel) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lista con filtros que se resuelven en la base de datos con sus índices.
+// filtros: [{ n, t, tipo: "fecha" | "numero" | "select" | "cliente", opciones, vacio }]
+// ---------------------------------------------------------------------------------------------
+export function listaConFiltros({ ruta, filtros, columnas, vacio, aviso, inicial = {} }) {
+  let pagina = 0, filas = [], hayMas = false, indices = [];
+  const controles = filtros.map((f) => {
+    if (f.tipo === "cliente") { const c = selectorCliente("Todos los clientes"); return { f, nodo: c.nodo, leer: () => c.sel.value, borrar: () => { c.sel.value = ""; }, poner: () => {} }; }
+    const el = f.tipo === "select"
+      ? h("select", null, h("option", { value: "" }, f.vacio || "Todos"), f.opciones.map(([v, t]) => h("option", { value: v }, t)))
+      : h("input", { type: f.tipo === "fecha" ? "date" : "number", min: 1 });
+    return { f, nodo: el, leer: () => el.value, borrar: () => { el.value = ""; }, poner: (v) => { el.value = v; } };
+  });
+  controles.forEach((c) => { if (inicial[c.f.n] !== undefined) c.poner(inicial[c.f.n]); });
+  const consulta = (extra = {}) => new URLSearchParams({ ...Object.fromEntries(controles.filter((c) => c.leer() !== "").map((c) => [c.f.n, c.leer()])), pagina, ...extra });
+  const zona = h("div"), mas = h("div", { class: "acciones" }), info = h("div", { class: "suave nota-indice" });
+
+  function pintar() {
+    zona.replaceChildren(tabla(columnas, filas, vacio));
+    mas.replaceChildren(hayMas ? boton("Cargar más", () => { pagina++; intentar(() => cargar(false)); }) : "");
+    info.replaceChildren(indices.length ? `Filtros resueltos con los índices: ${indices.join(", ")}.` : "Sin filtros: se leen las filas más recientes por su llave primaria.",
+      ` ${filas.length} fila(s)${hayMas ? " mostradas; hay más." : "."}`, aviso ? " " + aviso : "");
+  }
+  async function cargar(reiniciar = true) {
+    if (reiniciar) { pagina = 0; filas = []; }
+    const r = await api(`${ruta}?${consulta()}`);
+    filas = filas.concat(r.filas); hayMas = r.hay_mas; indices = r.indices;
+    pintar();
+  }
+  const verPlan = () => intentar(async () => {
+    const r = await api(`${ruta}?${consulta({ pagina: 0, explain: 1 })}`);
+    dialogo("Plan de ejecución de esta lista", h("div", { class: "filas" },
+      h("p", { class: "suave" }, "Es lo que hizo PostgreSQL con los filtros que elegiste (EXPLAIN ANALYZE). Busca «Index Scan» o «Bitmap Index Scan»: significa que usó un índice; «Seq Scan» es leer la tabla completa."),
+      h("pre", { class: "plan" }, r.plan.join("\n"))), null, { ancho: true });
+  });
+  const barra = h("form", { class: "filtros-barra", onsubmit: (ev) => { ev.preventDefault(); intentar(() => cargar()); } },
+    controles.map((c) => h("label", { class: "campo" }, c.f.t, c.nodo)),
+    h("div", { class: "acciones" }, h("button", { class: "btn primario" }, "Filtrar"),
+      boton("Limpiar", () => { controles.forEach((c) => c.borrar()); intentar(() => cargar()); }),
+      S.admin ? boton("Ver plan de ejecución", verPlan) : null));
+  return { nodo: h("div", null, barra, info, zona, mas), cargar };
 }

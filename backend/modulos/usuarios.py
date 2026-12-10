@@ -4,6 +4,7 @@ from .. import db, permisos, seguridad
 from ..estados import ESTADOS
 from ..rutas import ruta
 from ..validacion import ErrorApp, entero, texto
+from .auditoria import huella
 
 
 @ruta("GET", "/api/usuarios", modulo="usuarios")
@@ -44,7 +45,8 @@ def crear(ctx):
     datos = _datos(ctx.datos)
     datos["usua_password_hash"] = _clave(ctx.datos, True)
     datos["usua_fecha_creacion"] = datetime.now()
-    return {"id": db.insertar(ctx.conn, "usuario", datos, "usua_id")}
+    nuevo = db.insertar(ctx.conn, "usuario", datos, "usua_id")
+    return {"id": nuevo, **huella(ctx.conn, "usuarios", nuevo)}
 
 
 @ruta("PUT", "/api/usuarios/{id}", modulo="usuarios")
@@ -60,4 +62,4 @@ def editar(ctx, id):
             raise ErrorApp("No puedes desactivarte ni quitarte el rol de administrador.")
     if not db.actualizar(ctx.conn, "usuario", datos, "usua_id", id):
         raise ErrorApp("El usuario no existe.", 404)
-    return {}
+    return huella(ctx.conn, "usuarios", id)

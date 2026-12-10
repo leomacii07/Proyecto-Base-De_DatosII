@@ -1,5 +1,5 @@
 // Panel, caja, compras y reportes.
-import { S, api, h, dinero, cantidad, fecha, fechaHora, chip, boton, tabla, encabezado, conBuscador, campo, dialogo, confirmar, filasEditables, avisar, redondear } from "./ui.js";
+import { S, api, h, dinero, cantidad, fecha, fechaHora, chip, boton, tabla, encabezado, conBuscador, campo, dialogo, confirmar, filasEditables, avisar, redondear, intentar, historial, listaConFiltros } from "./ui.js";
 
 const tarjeta = (titulo, valor, nota) => h("div", { class: "tarjeta" }, h("div", { class: "suave" }, titulo), h("div", { class: "cifra" }, valor), h("div", { class: "suave" }, nota || ""));
 
@@ -9,12 +9,28 @@ export async function panel(cont) {
     h("div", { class: "rejilla" },
       p.hoy ? tarjeta("Ventas de hoy", dinero(p.hoy.total), `${p.hoy.cantidad} venta(s)`) : null,
       p.pedidos !== undefined ? tarjeta("Pedidos por entregar", p.pedidos) : null,
-      p.bajo_stock ? tarjeta("Insumos por reponer", p.bajo_stock.length) : null));
+      p.bajo_stock ? tarjeta("Insumos por reponer", p.bajo_stock.length, "Vista v_insumo_bajo_stock") : null,
+      p.ventas_registradas !== undefined ? tarjeta("Ventas registradas", p.ventas_registradas.toLocaleString("es-CO"), "Función fn_total_ventas_registradas()") : null,
+      p.es_admin ? h("a", { href: "#usuarios", class: "tarjeta enlace-tarjeta" }, h("div", { class: "suave" }, "Última copia de seguridad"),
+        h("div", { class: "cifra" }, p.ultimo_respaldo ? fecha(p.ultimo_respaldo) : "Ninguna"),
+        h("div", { class: "suave" }, p.ultimo_respaldo ? "Configuración › Copias de seguridad" : "Crea la primera en Configuración")) : null));
   if (p.bajo_stock) cont.append(h("h2", { style: "margin:8px 0 10px" }, "Insumos en el mínimo o por debajo"), tabla([
     { t: "Insumo", v: (i) => i.insu_nombre },
     { t: "Hay", num: true, v: (i) => `${cantidad(i.insu_stock_actual)} ${i.insu_unidad_medida}` },
     { t: "Mínimo", num: true, v: (i) => cantidad(i.insu_stock_minimo) },
   ], p.bajo_stock, "El inventario está al día."));
+  if (p.es_admin) {
+    const reciente = await api("auditoria/reciente");
+    const NOMBRE = { I: "Creó", U: "Modificó", D: "Eliminó" };
+    cont.append(h("h2", { style: "margin:22px 0 4px" }, "Actividad reciente en la base de datos"),
+      h("div", { class: "suave", style: "margin-bottom:10px" }, "Lo que registran los triggers de auditoría (tablas aud_*) cada vez que alguien crea, modifica o elimina un dato."),
+      tabla([
+        { t: "Cuándo", v: (a) => fechaHora(a.fecha) }, { t: "Usuario", v: (a) => a.usuario },
+        { t: "Acción", v: (a) => h("span", { class: "chip " + (a.operacion === "I" ? "ok" : a.operacion === "D" ? "mal" : "aviso") }, NOMBRE[a.operacion]) },
+        { t: "Registro", v: (a) => boton(`${a.etiqueta} #${a.id}`, () => intentar(() => historial(a.entidad, a.id, `${a.etiqueta.toLowerCase()} #${a.id}`)), "chico") },
+        { t: "Tabla", v: (a) => h("code", null, a.tabla) },
+      ], reciente, "Todavía no hay actividad."));
+  }
 }
 
 export async function caja(cont, recargar) {
@@ -48,7 +64,7 @@ export async function caja(cont, recargar) {
 }
 
 export async function compras(cont, recargar) {
-  const [lista, proveedores, insumos] = await Promise.all([api("compras"), api("proveedores"), api("insumos")]);
+  const [proveedores, insumos] = await Promise.all([api("proveedores"), api("insumos")]);
   const nueva = () => {
     const total = h("div", { class: "total" });
     const sumar = () => total.replaceChildren(h("span", null, "Total"), h("span", null, dinero(filas.leer().reduce((s, f) => s + redondear(f.cantidad * f.costo), 0))));
@@ -58,29 +74,39 @@ export async function compras(cont, recargar) {
     ], [{}], "Agregar línea", "compra", () => sumar());
     sumar();
     const hoy = new Date().toLocaleDateString("sv-SE");
-    const recibida = h("input", { type: "checkbox", checked: true, style: "width:auto" });
     dialogo("Registrar compra", [
       h("div", { class: "dos" },
         campo({ n: "prov_id", t: "Proveedor", req: true, opciones: proveedores.filter((p) => p.prov_estado === S.E.ACTIVO).map((p) => [p.prov_id, p.prov_nombre]) }),
         campo({ n: "fecha", t: "Fecha", tipo: "date", defecto: hoy })),
       filas.nodo, total,
-      h("label", null, recibida, " La mercancía ya llegó (sumar al inventario)"),
+      h("p", { class: "suave" }, "Al guardar, un trigger de la base de datos suma cada línea al inventario, actualiza el último costo y calcula el total. Todo ocurre en una transacción: si una línea falla, no se guarda la compra."),
     ], async (d) => {
-      await api("compras", { ...d, lineas: filas.leer(), recibida: recibida.checked });
+      await api("compras", { ...d, lineas: filas.leer() });
       avisar("Compra registrada.");
-      recargar();
+      await lista.cargar();
     }, { ancho: true });
   };
-  const accion = (c, verbo, ruta, pregunta) => boton(verbo, () => confirmar(pregunta, async () => { await api(`compras/${c.comp_id}/${ruta}`, {}); avisar("Compra actualizada."); recargar(); }, verbo), "chico" + (ruta === "anular" ? " peligro" : ""));
-  const { buscar, zona } = conBuscador([
-    { t: "N.º", v: (c) => c.comp_id }, { t: "Fecha", v: (c) => fecha(c.comp_fecha_compra) }, { t: "Proveedor", v: (c) => c.prov_nombre },
-    { t: "Detalle", v: (c) => h("div", null, c.detalles.map((d) => h("div", null, `${cantidad(d.dcom_cantidad)} ${d.insu_unidad_medida} de ${d.insu_nombre}`))) },
-    { t: "Total", num: true, v: (c) => dinero(c.comp_total_compra) }, { t: "Estado", v: (c) => chip(c.comp_estado) },
-    { t: "", v: (c) => h("div", { class: "acciones" },
-      c.comp_estado === S.E.COMPRA_PENDIENTE ? accion(c, "Recibir", "recibir", `¿Llegó la compra #${c.comp_id}? Se sumará al inventario.`) : null,
-      c.comp_estado !== S.E.COMPRA_ANULADA ? accion(c, "Anular", "anular", `¿Anular la compra #${c.comp_id}?`) : null) },
-  ], lista, "Todavía no hay compras.");
-  cont.append(encabezado("Compras", buscar, boton("Registrar compra", nueva, "primario")), zona);
+  const anular = (c) => confirmar(`¿Anular la compra #${c.comp_id}? Se sacará del inventario lo que entró.`,
+    async () => { await api(`compras/${c.comp_id}/anular`, {}); avisar("Compra anulada."); await lista.cargar(); }, "Anular");
+  const lista = listaConFiltros({
+    ruta: "compras", vacio: "No hay compras con esos filtros.",
+    aviso: "El proveedor se filtra con el índice ix_comp_prov; la fecha y el estado afinan ese resultado.",
+    filtros: [
+      { n: "prov_id", t: "Proveedor", tipo: "select", vacio: "Todos los proveedores", opciones: proveedores.map((p) => [p.prov_id, p.prov_nombre]) },
+      { n: "desde", t: "Desde", tipo: "fecha" }, { n: "hasta", t: "Hasta", tipo: "fecha" },
+      { n: "estado", t: "Estado", tipo: "select", opciones: [[S.E.COMPRA_COMPLETADA, "Completada"], [S.E.COMPRA_ANULADA, "Anulada"]] },
+    ],
+    columnas: [
+      { t: "N.º", v: (c) => c.comp_id }, { t: "Fecha", v: (c) => fecha(c.comp_fecha_compra) }, { t: "Proveedor", v: (c) => c.prov_nombre },
+      { t: "Detalle", v: (c) => h("div", null, c.detalles.map((d) => h("div", null, `${cantidad(d.dcom_cantidad)} ${d.insu_unidad_medida} de ${d.insu_nombre}`))) },
+      { t: "Total", num: true, v: (c) => dinero(c.comp_total_compra) }, { t: "Estado", v: (c) => chip(c.comp_estado) },
+      { t: "", v: (c) => h("div", { class: "acciones" },
+        boton("Historial", () => intentar(() => historial("compras", c.comp_id, `compra #${c.comp_id}`)), "chico"),
+        c.comp_estado !== S.E.COMPRA_ANULADA ? boton("Anular", () => anular(c), "chico peligro") : null) },
+    ],
+  });
+  await lista.cargar();
+  cont.append(encabezado("Compras", boton("Registrar compra", nueva, "primario")), lista.nodo);
 }
 
 let rango = {};

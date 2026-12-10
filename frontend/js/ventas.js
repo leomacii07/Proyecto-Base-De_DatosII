@@ -1,5 +1,5 @@
 // Punto de venta, cobro, comprobante, historial y pedidos.
-import { S, api, h, dinero, fechaHora, chip, boton, encabezado, conBuscador, campo, dialogo, confirmar, intentar, avisar, redondear } from "./ui.js";
+import { S, api, h, dinero, cantidad, fechaHora, chip, boton, encabezado, conBuscador, campo, dialogo, confirmar, intentar, avisar, redondear, historial, listaConFiltros, selectorCliente } from "./ui.js";
 
 const carrito = new Map(); // prod_id -> cantidad (se conserva al cambiar de pantalla)
 let categoria = null;
@@ -45,18 +45,25 @@ export async function comprobante(id) {
     h("table", null, h("tbody", null, v.detalles.map((d) => h("tr", null,
       h("td", null, `${d.dven_cantidad} × ${d.prod_nombre}`), h("td", { class: "num" }, dinero(d.dven_precio_unitario)), h("td", { class: "num" }, dinero(d.dven_subtotal)))))),
     h("div", { class: "total" }, h("span", null, "Total"), h("span", null, dinero(v.vent_total_venta))),
-    h("div", null, v.pagos.map((p) => h("div", null, `${p.meto_nombre}: ${dinero(p.pago_monto)}${p.pago_referencia ? " (ref. " + p.pago_referencia + ")" : ""}`)))),
-  null, { extra: [boton("Imprimir", () => window.print())] });
+    h("div", null, v.pagos.map((p) => h("div", null, `${p.meto_nombre}: ${dinero(p.pago_monto)}${p.pago_referencia ? " (ref. " + p.pago_referencia + ")" : ""}`))),
+    S.admin && v.control ? h("details", { class: "traza" }, h("summary", null, "Qué hizo la base de datos"),
+      h("div", null, `fn_valor_total_venta_productos: ${dinero(v.control.valor_productos)}`),
+      h("div", null, `fn_total_pagos_venta: ${dinero(v.control.pagado)}`),
+      h("div", null, `Registros en las tablas aud_*: ${v.control.registros_auditoria}`),
+      v.movimientos.length ? h("div", null, "Movimientos de inventario creados por triggers:") : null,
+      v.movimientos.map((m) => h("div", { class: "suave" }, `${m.minv_tipo_movimiento} ${cantidad(m.minv_cantidad)} ${m.insu_unidad_medida} de ${m.insu_nombre}`))) : null),
+  null, { extra: [boton("Historial", () => intentar(() => historial("ventas", v.vent_id, `venta #${v.vent_id}`))), boton("Imprimir", () => window.print())] });
 }
 
 export async function vender(cont, recargar) {
-  const [productos, categorias, clientes, metodos, actual] = await Promise.all(
-    [api("productos"), api("categorias"), api("clientes"), api("metodos-pago"), api("caja/actual")]);
+  const [productos, categorias, metodos, actual] = await Promise.all(
+    [api("productos"), api("categorias"), api("metodos-pago"), api("caja/actual")]);
   const activos = productos.filter((p) => p.prod_estado === S.E.ACTIVO);
   const porId = new Map(activos.map((p) => [p.prod_id, p]));
   for (const id of carrito.keys()) if (!porId.has(id)) carrito.delete(id);
 
-  const cliente = h("select", null, h("option", { value: "" }, "Mostrador (sin cliente)"), clientes.map((c) => h("option", { value: c.clie_id }, c.clie_nombre)));
+  const selector = selectorCliente();
+  const cliente = selector.sel;
   const rejilla = h("div", { class: "productos" });
   const filtros = h("div", { class: "filtros" });
   const lista = h("div", { class: "filas" });
@@ -109,23 +116,35 @@ export async function vender(cont, recargar) {
   cont.append(encabezado("Vender", actual.caja ? h("span", { class: "chip ok" }, `Caja #${actual.caja.caja_id} abierta`)
       : h("a", { href: "#caja", class: "chip mal" }, "Caja cerrada: ábrela para cobrar")),
     h("div", { class: "pos" }, h("section", null, filtros, rejilla),
-      h("aside", { class: "tarjeta pedido" }, h("label", { class: "campo" }, "Cliente", cliente), lista, total, bCobrar,
+      h("aside", { class: "tarjeta pedido" }, h("div", { class: "campo" }, "Cliente", selector.nodo), lista, total, bCobrar,
         S.modulos.includes("pedidos") ? bPedido : null)));
 }
 
 export async function historialVentas(cont, recargar) {
-  const ventas = await api("ventas");
-  const { buscar, zona } = conBuscador([
-    { t: "N.º", v: (v) => v.vent_id }, { t: "Fecha", v: (v) => fechaHora(v.vent_fecha_venta) },
-    { t: "Cliente", v: (v) => v.clie_nombre || "Mostrador" }, { t: "Atendió", v: (v) => v.usua_username },
-    { t: "Total", num: true, v: (v) => dinero(v.vent_total_venta) }, { t: "Estado", v: (v) => chip(v.vent_estado) },
-    { t: "", v: (v) => h("div", { class: "acciones" },
-      boton("Ver", () => intentar(() => comprobante(v.vent_id)), "chico"),
-      S.admin && v.vent_estado === S.E.VENTA_COMPLETADA ? boton("Anular", () => confirmar(
-        `¿Anular la venta #${v.vent_id}? Los insumos volverán al inventario.`,
-        async () => { await api(`ventas/${v.vent_id}/anular`, {}); avisar("Venta anulada."); recargar(); }, "Anular venta"), "chico peligro") : null) },
-  ], ventas, "Todavía no hay ventas.");
-  cont.append(encabezado("Historial de ventas", buscar), zona);
+  const cajeros = S.admin ? await api("usuarios") : [];
+  const lista = listaConFiltros({
+    ruta: "ventas", vacio: "No hay ventas con esos filtros.",
+    filtros: [
+      { n: "desde", t: "Desde", tipo: "fecha" }, { n: "hasta", t: "Hasta", tipo: "fecha" },
+      { n: "clie_id", t: "Cliente", tipo: "cliente" },
+      S.admin ? { n: "usua_id", t: "Cajero", tipo: "select", vacio: "Todos los cajeros", opciones: cajeros.map((u) => [u.usua_id, `${u.usua_nombre} ${u.usua_apellido}`]) } : null,
+      { n: "estado", t: "Estado", tipo: "select", opciones: [[S.E.VENTA_COMPLETADA, "Completada"], [S.E.VENTA_ANULADA, "Anulada"]] },
+      { n: "numero", t: "N.º de venta", tipo: "numero" },
+    ].filter(Boolean),
+    columnas: [
+      { t: "N.º", v: (v) => v.vent_id }, { t: "Fecha", v: (v) => fechaHora(v.vent_fecha_venta) },
+      { t: "Cliente", v: (v) => v.clie_nombre || "Mostrador" }, { t: "Atendió", v: (v) => v.usua_username },
+      { t: "Total", num: true, v: (v) => dinero(v.vent_total_venta) }, { t: "Estado", v: (v) => chip(v.vent_estado) },
+      { t: "", v: (v) => h("div", { class: "acciones" },
+        boton("Ver", () => intentar(() => comprobante(v.vent_id)), "chico"),
+        boton("Historial", () => intentar(() => historial("ventas", v.vent_id, `venta #${v.vent_id}`)), "chico"),
+        S.admin && v.vent_estado === S.E.VENTA_COMPLETADA ? boton("Anular", () => confirmar(
+          `¿Anular la venta #${v.vent_id}? Los insumos volverán al inventario.`,
+          async () => { await api(`ventas/${v.vent_id}/anular`, {}); avisar("Venta anulada: sp_anular_venta devolvió los insumos y quedó en auditoría."); await lista.cargar(); }, "Anular venta"), "chico peligro") : null) },
+    ],
+  });
+  await lista.cargar();
+  cont.append(encabezado("Historial de ventas"), lista.nodo);
 }
 
 export async function pedidos(cont, recargar) {
@@ -142,7 +161,6 @@ export async function pedidos(cont, recargar) {
     { t: "Estado", v: (p) => chip(p.ppen_estado) },
     { t: "", v: (p) => !abierto(p) ? "" : h("div", { class: "acciones" },
       p.ppen_estado === E.PED_PENDIENTE ? boton("Preparar", () => mover(p, E.PED_PREPARACION), "chico") : null,
-      p.ppen_estado === E.PED_PREPARACION ? boton("Marcar listo", () => mover(p, E.PED_LISTO), "chico") : null,
       boton("Cobrar", () => cobrar(p.ppen_total_estimado, metodos, async (pagos) => {
         const r = await api("ventas", { ppen_id: p.ppen_id, pagos });
         avisar("Pedido entregado y cobrado.");

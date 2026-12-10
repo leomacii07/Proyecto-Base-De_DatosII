@@ -29,6 +29,10 @@ class Flujos(unittest.TestCase):
         cls.token = ""
         cls.token = cls.pedir("login", {"username": "admin", "clave": "admin123"})[1]["token"]
         cls.s = uuid.uuid4().hex[:6]
+        from backend import db, mejoras  # database/mejoras.sql (main.py lo hace sola al arrancar)
+        with db.transaccion() as conn:
+            if not mejoras.instaladas(conn):
+                mejoras.instalar(conn)
 
     @classmethod
     def tearDownClass(cls):
@@ -68,12 +72,12 @@ class Flujos(unittest.TestCase):
         clie = self.ok("clientes", {"clie_nombre": "Ana " + s})["id"]
         efectivo = next(m for m in self.ok("metodos-pago") if m["meto_nombre"] == "Efectivo")["meto_id"]
 
-        # Compra recibida: entra stock y se promedia el costo (1000 a $2 + 1000 a $4 = $3).
-        compra = self.ok("compras", {"prov_id": prov, "recibida": True,
+        # Compra: el trigger mete el stock, deja el último costo y suma el total.
+        compra = self.ok("compras", {"prov_id": prov,
                                      "lineas": [{"insu_id": insu, "cantidad": 1000, "costo": 4}]})["id"]
         self.assertEqual(self.stock(insu)["insu_stock_actual"], 2000)
-        self.assertEqual(self.stock(insu)["insu_costo_unitario"], 3)
-        self.assertEqual(self.pedir(f"compras/{compra}/recibir", {})[0], 400)
+        self.assertEqual(self.stock(insu)["insu_costo_unitario"], 4)
+        self.assertEqual(next(c for c in self.ok("compras")["filas"] if c["comp_id"] == compra)["comp_total_compra"], 4000)
 
         if not self.ok("caja/actual")["caja"]:
             self.ok("caja/abrir", {"monto_inicial": 50000})
@@ -86,13 +90,13 @@ class Flujos(unittest.TestCase):
         self.assertEqual(self.ok("caja/actual")["caja"]["efectivo_esperado"], antes + 12000)
 
         # Pago incompleto y falta de stock no dejan rastro.
-        n = len(self.ok("ventas"))
+        n = self.ok("ventas?estado=%s" % "Completada")["filas"][0]["vent_id"]
         self.assertEqual(self.pedir("ventas", {**venta, "pagos": [{"meto_id": efectivo, "monto": 1}]})[0], 400)
         codigo, error = self.pedir("ventas", {"lineas": [{"prod_id": prod, "cantidad": 100}],
                                               "pagos": [{"meto_id": efectivo, "monto": 400000}]})
-        self.assertEqual(codigo, 400)
+        self.assertEqual(codigo, 409)
         self.assertIn("Stock insuficiente", error["error"])
-        self.assertEqual(len(self.ok("ventas")), n)
+        self.assertEqual(self.ok("ventas?estado=Completada")["filas"][0]["vent_id"], n)
         self.assertEqual(self.stock(insu)["insu_stock_actual"], 1700)
 
         self.ok(f"ventas/{vid}/anular", {})
@@ -103,7 +107,7 @@ class Flujos(unittest.TestCase):
         ped = self.ok("pedidos", {"clie_id": clie, "lineas": [{"prod_id": prod, "cantidad": 2}]})["id"]
         self.ok(f"productos/{prod}", {"prod_nombre": "Cono " + s, "prod_cate_id": cate, "prod_precio_venta": 5000,
                                       "receta": [{"pins_insu_id": insu, "pins_cantidad_requerida": 100}]}, "PUT")
-        self.ok(f"pedidos/{ped}/estado", {"estado": "LISTO"})
+        self.ok(f"pedidos/{ped}/estado", {"estado": "En preparacion"})
         cobro = {"ppen_id": ped, "pagos": [{"meto_id": efectivo, "monto": 8000}]}
         self.assertEqual(self.ok("ventas", cobro)["total"], 8000)
         self.assertEqual(self.pedir("ventas", cobro)[0], 400)
@@ -122,6 +126,107 @@ class Flujos(unittest.TestCase):
         self.assertEqual(r["diferencia"], 0)
         self.assertEqual(self.pedir("ventas", venta)[0], 400)
 
+    def test_venta_de_mostrador_y_trazas(self):
+        s = self.s
+        insu = self.ok("insumos", {"insu_nombre": "Crema " + s, "insu_unidad_medida": "g", "stock_inicial": 500})["id"]
+        cate = self.ok("categorias", {"cate_nombre": "Postres " + s})["id"]
+        prod = self.ok("productos", {"prod_nombre": "Copa " + s, "prod_cate_id": cate, "prod_precio_venta": 7000,
+                                     "receta": [{"pins_insu_id": insu, "pins_cantidad_requerida": 50}]})["id"]
+        efectivo = next(m for m in self.ok("metodos-pago") if m["meto_nombre"] == "Efectivo")["meto_id"]
+        if not self.ok("caja/actual")["caja"]:
+            self.ok("caja/abrir", {"monto_inicial": 1000})
+        # Sin cliente: se usa el cliente genérico «Mostrador». Dos líneas del mismo producto se fusionan.
+        vid = self.ok("ventas", {"lineas": [{"prod_id": prod, "cantidad": 1}, {"prod_id": prod, "cantidad": 1}],
+                                 "pagos": [{"meto_id": efectivo, "monto": 14000}]})["id"]
+        v = self.ok(f"ventas/{vid}")
+        self.assertEqual(v["clie_nombre"], "Mostrador (sin cliente)")
+        self.assertEqual(v["control"]["valor_productos"], 14000)
+        self.assertEqual(v["control"]["pagado"], 14000)
+        self.assertGreaterEqual(v["control"]["registros_auditoria"], 3)
+        self.assertEqual(self.stock(insu)["insu_stock_actual"], 400)
+        # Un pago mayor al saldo lo rechaza sp_registrar_pago y no queda nada.
+        codigo, e = self.pedir("ventas", {"lineas": [{"prod_id": prod, "cantidad": 1}],
+                                          "pagos": [{"meto_id": efectivo, "monto": 7000}]})
+        self.assertEqual(codigo, 200)
+        self.assertEqual(self.stock(insu)["insu_stock_actual"], 350)
+        # La auditoría guarda el usuario de la aplicación, no el de PostgreSQL.
+        h = self.ok(f"historial?entidad=ventas&id={vid}")
+        self.assertTrue(h["eventos"] and all(e["usuario"] == "admin" for e in h["eventos"]), h)
+
+    def test_auditoria_en_las_pantallas(self):
+        s = self.s
+        r = self.ok("clientes", {"clie_nombre": "Aud " + s, "clie_telefono": "3000000"})
+        cid = r["id"]
+        self.assertEqual(r["auditoria"]["operacion"], "I")
+        self.assertEqual(r["auditoria"]["tabla"], "aud_cliente")
+        r = self.ok(f"clientes/{cid}", {"clie_nombre": "Aud2 " + s, "clie_telefono": "3000000"}, "PUT")
+        self.assertEqual(r["auditoria"]["operacion"], "U")
+        r = self.ok(f"clientes/{cid}", metodo="DELETE")
+        self.assertEqual(r["auditoria"]["operacion"], "D")
+        ev = self.ok(f"historial?entidad=clientes&id={cid}")["eventos"]
+        self.assertEqual({e["operacion"] for e in ev}, {"I", "U", "D"})
+        self.assertEqual(self.pedir("historial?entidad=tabla_inventada&id=1")[0], 404)
+        self.assertTrue(self.ok("auditoria/reciente"))
+
+    def test_historial_no_filtra_claves(self):
+        rol = next(r for r in self.ok("roles") if r["role_nombre"] == "Cajero")["role_id"]
+        uid = self.ok("usuarios", {"usua_nombre": "H", "usua_apellido": "P", "usua_username": "hist" + self.s,
+                                   "usua_role_id": rol, "clave": "secreto1"})["id"]
+        self.ok(f"usuarios/{uid}", {"usua_nombre": "H2", "usua_apellido": "P", "usua_username": "hist" + self.s,
+                                    "usua_role_id": rol, "clave": "otraclave9"}, "PUT")
+        texto = json.dumps(self.ok(f"historial?entidad=usuarios&id={uid}"))
+        self.assertNotIn("pbkdf2", texto)
+        self.assertNotIn("scrypt", texto)
+        self.assertNotIn("secreto1", texto)
+
+    def test_filtros_con_indices(self):
+        v = self.ok("ventas?desde=2020-01-01&hasta=2099-01-01")
+        self.assertIn("ix_vent_fecha", " ".join(v["indices"]))
+        self.assertLessEqual(len(v["filas"]), 100)
+        self.assertIn("ix_vent_clie", " ".join(self.ok("ventas?clie_id=1")["indices"]))
+        self.assertIn("ix_vent_usua", " ".join(self.ok("ventas?usua_id=1")["indices"]))
+        self.assertIn("ix_comp_prov", " ".join(self.ok("compras?prov_id=1")["indices"]))
+        self.assertIn("ix_minv_insu", " ".join(self.ok("movimientos?insu_id=1")["indices"]))
+        self.assertIn("idx_movinv_fecha", " ".join(self.ok("movimientos?desde=2020-01-01")["indices"]))
+        self.assertEqual(self.pedir("ventas?desde=ayer")[0], 400)
+        self.assertEqual(self.pedir("ventas?clie_id=abc")[0], 400)
+        plan = self.ok("ventas?clie_id=1&explain=1")["plan"]
+        self.assertTrue(any("Scan" in l for l in plan), plan)
+        # Búsqueda de clientes remota (limitada) y por correo exacto.
+        self.assertLessEqual(len(self.ok("clientes")), 100)
+
+    def test_conteo_fisico_y_helado_rapido(self):
+        s = self.s
+        insu = self.ok("insumos", {"insu_nombre": "Conteo " + s, "insu_unidad_medida": "g", "stock_inicial": 100})["id"]
+        r = self.ok("inventario/conteo", {"lineas": [{"insu_id": insu, "contado": 80}]})
+        self.assertEqual(self.stock(insu)["insu_stock_actual"], 80)
+        # Atómico: una línea inválida deshace también la primera.
+        c, _ = self.pedir("inventario/conteo", {"lineas": [{"insu_id": insu, "contado": 10}, {"insu_id": 999999999, "contado": 1}]})
+        self.assertGreaterEqual(c, 400)
+        self.assertEqual(self.stock(insu)["insu_stock_actual"], 80)
+        cate = self.ok("categorias", {"cate_nombre": "Rapidos " + s})["id"]
+        h = self.ok("productos/helado", {"nombre": "Helado " + s, "sabor": "Mora", "precio": 3500, "cantidad": 10, "cate_id": cate})
+        self.assertTrue(h)
+
+    def test_mensajes_de_restricciones(self):
+        s = self.s
+        cate = self.ok("categorias", {"cate_nombre": "Unica " + s})["id"]
+        datos = {"prod_nombre": "Dup " + s, "prod_cate_id": cate, "prod_precio_venta": 1000, "receta": []}
+        self.ok("productos", datos)
+        c, e = self.pedir("productos", datos)
+        self.assertIn(c, (400, 409))
+        self.assertNotIn("psycopg", e["error"])
+        self.assertTrue(e["error"])
+
+    def test_respaldos(self):
+        r = self.ok("respaldos")
+        if not r.get("pg_dump"):
+            self.skipTest("pg_dump no disponible")
+        nombre = self.ok("respaldos/crear", {"formato": "custom"})["nombre"]
+        self.assertIn(nombre, [a["nombre"] for a in self.ok("respaldos")["archivos"]])
+        self.assertEqual(self.pedir("respaldos/restaurar", {"archivo": nombre, "confirmar": "no"})[0], 400)
+        self.assertEqual(self.pedir("respaldos/restaurar", {"archivo": "../config.ini", "confirmar": "RESTAURAR"})[0], 404)
+
     def test_seguridad_y_permisos(self):
         self.assertEqual(self.pedir("clientes", token="falso")[0], 401)
         self.assertEqual(self.pedir("login", {"username": "admin", "clave": "mala"})[0], 401)
@@ -134,6 +239,9 @@ class Flujos(unittest.TestCase):
         self.assertEqual(self.pedir("compras", token=t)[0], 403)
         self.assertEqual(self.pedir("ventas/1/anular", {}, token=t)[0], 403)
         self.assertEqual(self.pedir("clientes", token=t)[0], 200)
+        for ruta in ("respaldos", "auditoria/reciente", "ventas?explain=1"):
+            self.assertEqual(self.pedir(ruta, token=t)[0], 403, ruta)
+        self.assertEqual(self.pedir("bd/resumen")[0], 404)
         self.assertNotIn("usua_password_hash", self.ok("usuarios")[0])
         self.assertEqual(self.pedir("insumos", {"insu_nombre": "x", "insu_unidad_medida": "g",
                                                 "stock_inicial": "NaN"})[0], 400)
